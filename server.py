@@ -14,7 +14,7 @@ clients: Dict[str, WebSocket] = {}
 admins: List[WebSocket] = []
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DASHBOARD = os.path.join(BASE_DIR, "dashboard.html")
+DASHBOARD = os.path.join(BASE_DIR, "index.html")
 
 
 @app.get("/")
