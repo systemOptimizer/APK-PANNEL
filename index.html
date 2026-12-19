@@ -7,6 +7,7 @@
         body { font-family: 'Courier New', monospace; background: #0d1117; color: #00ff9d; margin: 0; }
         #main { max-width: 900px; margin: auto; padding: 14px; }
         h1 { text-align: center; color: #00ff9d; }
+        h2 { color: #38bdf8; margin-top: 18px; }
         #server-status { padding: 10px; margin-bottom: 15px; font-weight: bold; text-align: center; border: 1px solid; border-radius: 6px; }
         .active { color: #00ff9d; border-color: #00ff9d; }
         .inactive { color: #ff4d4d; border-color: #ff4d4d; }
@@ -15,7 +16,8 @@
         .section-title { color: #ffffff; font-weight: bold; margin-top: 14px; border-bottom: 1px solid #30363d; padding-bottom: 4px; margin-bottom: 10px; font-size: 13px; }
         button { background: #161b22; border: 1px solid #00ff9d; color: #00ff9d; padding: 8px 10px; cursor: pointer; margin: 4px 4px 0 0; font-size: 12px; border-radius: 6px; }
         button:hover { background: #00ff9d; color: #0d1117; }
-        #logs { background: #010409; border: 1px solid #30363d; height: 320px; overflow-y: auto; padding: 10px; margin-top: 15px; font-size: 12px; white-space: pre-wrap; word-wrap: break-word; border-radius: 8px; }
+        #output-panel { background: #010409; border: 1px solid #30363d; padding: 10px; margin-top: 12px; border-radius: 8px; max-height: 400px; overflow-y: auto; font-size: 12px; white-space: pre-wrap; }
+        #logs { background: #010409; border: 1px solid #30363d; height: 200px; overflow-y: auto; padding: 10px; margin-top: 12px; font-size: 12px; white-space: pre-wrap; word-wrap: break-word; border-radius: 8px; }
         .perm-status { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 11px; margin: 0 8px 6px 0; font-weight: bold; }
         .perm-on { background: #00ff9d; color: #000; }
         .perm-off { background: #ff4d4d; color: #fff; }
@@ -28,6 +30,8 @@
     <div id="server-status" class="inactive">SERVER STATUS: CONNECTING...</div>
     <h2>Online Clients</h2>
     <div id="client-list"><p id="no-clients-msg">Waiting for clients...</p></div>
+    <h2>Output</h2>
+    <div id="output-panel"><p style="color:#8b949e">No output yet.</p></div>
     <h2>Logs</h2>
     <div id="logs"></div>
     <button class="download-btn" onclick="downloadLogs()">⬇ Download Logs</button>
@@ -37,6 +41,7 @@
 const serverStatus = document.getElementById('server-status');
 const logsDiv = document.getElementById('logs');
 const clientListDiv = document.getElementById('client-list');
+const outputPanel = document.getElementById('output-panel');
 let ws;
 
 function log(msg) {
@@ -80,30 +85,31 @@ function connect() {
         } else if (d.permissions && d.clientId) {
             updatePerms(d.clientId, d.permissions);
         } else if (d.output) {
-            const isChunk = d.chunk && d.chunk > 0;
-            if (isChunk) {
-                // chunked data — append to logs (stream)
+            if (d.chunk && d.chunk > 0) {
                 appendChunk(d.clientId, d.command, d.output, d.chunk, d.total, d.done);
             } else {
                 log(`Response from ${d.clientId} [${d.command}]:\n${d.output}`);
+                outputPanel.innerHTML = `<pre style="margin:0;white-space:pre-wrap;">${escapeHtml(d.output)}</pre>`;
             }
         }
     };
 }
 
+function escapeHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
 function appendChunk(clientId, command, output, chunkNo, total, done) {
-    // chunked data ko alag container me dikhao
-    let container = document.getElementById(`chunk-${clientId}-${command}`);
-    if (!container) {
-        container = document.createElement('pre');
-        container.id = `chunk-${clientId}-${command}`;
-        container.style = "background:#020617;color:#00ff9d;padding:8px;margin-top:8px;border:1px solid #30363d;font-size:11px;max-height:200px;overflow-y:auto;";
-        logsDiv.appendChild(container);
-        log(`Receiving ${command} (chunked)...`);
+    if (chunkNo === 1) {
+        outputPanel.innerHTML = `<p style="color:#38bdf8">📦 ${command} from ${clientId}</p><pre id="out-${clientId}-${command}" style="margin:0;white-space:pre-wrap;"></pre>`;
     }
-    container.textContent += output + "\n";
+    const pre = document.getElementById(`out-${clientId}-${command}`);
+    if (pre) {
+        pre.textContent += output + "\n";
+        outputPanel.scrollTop = outputPanel.scrollHeight;
+    }
     if (done) {
-        log(`✅ ${command} complete (total ${total} items)`);
+        outputPanel.innerHTML += `<p style="color:#00ff9d">✅ ${command} complete (${total} items)</p>`;
     }
 }
 
