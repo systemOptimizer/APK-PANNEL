@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 
 app = FastAPI()
 
-# clients: device_id -> {"ws": ws, "info": {}, "permissions": {}}
+# clients: device_id -> {"ws": ws, "info": {}, "permissions": {}, "last_seen": time}
 clients: Dict[str, dict] = {}
 admins: List[WebSocket] = []
 
@@ -47,24 +47,30 @@ async def client_ws(ws: WebSocket):
             if msg.get("type") == "admin_heartbeat":
                 await ws.send_text(json.dumps({"type": "heartbeat_ack"}))
                 continue
-            # permissions update ho to registry me store
             if msg.get("type") == "permissions" and device_id in clients:
                 clients[device_id]["permissions"] = msg.get("permissions", {})
             msg["clientId"] = device_id
             await broadcast_admins(msg)
+
     except WebSocketDisconnect:
         pass
+    except Exception as e:
+        print("client error:", e)
     finally:
+        # Instant cleanup — APK hatao, turant gayab
         if device_id and device_id in clients:
             del clients[device_id]
-            await broadcast_admins({"type": "client_disconnected", "id": device_id})
+            await broadcast_admins({
+                "type": "client_disconnected",
+                "id": device_id,
+            })
 
 
 @app.websocket("/admin-ws")
 async def admin_ws(ws: WebSocket):
     await ws.accept()
     admins.append(ws)
-    # purane clients — info + permissions ke saath
+    # current clients — info + permissions ke saath
     for did, c in clients.items():
         await ws.send_text(json.dumps({
             "type": "client_connected",
