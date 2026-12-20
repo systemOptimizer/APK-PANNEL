@@ -39,6 +39,7 @@ const serverStatus = document.getElementById('server-status');
 const logsDiv = document.getElementById('logs');
 const clientListDiv = document.getElementById('client-list');
 let ws;
+const clientLastSeen = {};
 
 function log(msg) {
     logsDiv.innerHTML += `<p>> ${msg}</p>`;
@@ -75,12 +76,17 @@ function connect() {
         if (d.type === 'admin_heartbeat') return;
 
         if (d.type === 'client_connected') {
+            clientLastSeen[d.id] = Date.now();
             addClientBox(d.id, d.info || {}, d.permissions || {});
         } else if (d.type === 'client_disconnected') {
+            delete clientLastSeen[d.id];
             removeClientBox(d.id);
+            log(`❌ ${d.id} disconnected`);
         } else if (d.permissions && d.clientId) {
+            clientLastSeen[d.clientId] = Date.now();
             updatePerms(d.clientId, d.permissions);
         } else if (d.output) {
+            if (d.clientId) clientLastSeen[d.clientId] = Date.now();
             if (d.chunk && d.chunk > 0) {
                 appendChunk(d.clientId, d.command, d.output, d.chunk, d.total, d.done);
             } else {
@@ -135,6 +141,7 @@ function addClientBox(id, info, perms) {
     `;
     clientListDiv.appendChild(box);
     updatePerms(id, perms);
+    log(`✅ ${id} connected`);
 }
 
 function updatePerms(id, perms) {
@@ -162,8 +169,21 @@ function cmd(targetId, command) {
     if (ws && ws.readyState === 1) {
         ws.send(JSON.stringify({ targetId, command }));
         log(`➡ Sent ${command} to ${targetId}`);
+        clientLastSeen[targetId] = Date.now();
     } else log('WebSocket not connected.');
 }
+
+// Heartbeat timeout — 90 sec se purane client hatao (agar disconnect event miss ho)
+setInterval(() => {
+    const now = Date.now();
+    for (const id in clientLastSeen) {
+        if (now - clientLastSeen[id] > 90000) {
+            removeClientBox(id);
+            delete clientLastSeen[id];
+            log(`⏱️ ${id} timeout — removed`);
+        }
+    }
+}, 30000);
 
 connect();
 </script>
