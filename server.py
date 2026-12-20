@@ -1,5 +1,6 @@
 import json
 import os
+import asyncio
 from typing import Dict, List
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -7,7 +8,6 @@ from fastapi.responses import FileResponse
 
 app = FastAPI()
 
-# clients: device_id -> {"ws": ws, "info": {}, "permissions": {}, "last_seen": time}
 clients: Dict[str, dict] = {}
 admins: List[WebSocket] = []
 
@@ -42,8 +42,15 @@ async def client_ws(ws: WebSocket):
             })
 
         while True:
-            raw = await ws.receive_text()
+            try:
+                raw = await asyncio.wait_for(ws.receive_text(), timeout=40)
+            except asyncio.TimeoutError:
+                await ws.send_text(json.dumps({"type": "server_ping"}))
+                continue
+
             msg = json.loads(raw)
+            if msg.get("type") == "pong":
+                continue
             if msg.get("type") == "admin_heartbeat":
                 await ws.send_text(json.dumps({"type": "heartbeat_ack"}))
                 continue
@@ -57,7 +64,6 @@ async def client_ws(ws: WebSocket):
     except Exception as e:
         print("client error:", e)
     finally:
-        # Instant cleanup — APK hatao, turant gayab
         if device_id and device_id in clients:
             del clients[device_id]
             await broadcast_admins({
@@ -70,7 +76,6 @@ async def client_ws(ws: WebSocket):
 async def admin_ws(ws: WebSocket):
     await ws.accept()
     admins.append(ws)
-    # current clients — info + permissions ke saath
     for did, c in clients.items():
         await ws.send_text(json.dumps({
             "type": "client_connected",
