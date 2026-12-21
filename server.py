@@ -1,6 +1,7 @@
 import json
 import os
 import asyncio
+import time
 from typing import Dict, List
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -8,6 +9,7 @@ from fastapi.responses import FileResponse
 
 app = FastAPI()
 
+# clients: device_id -> {"ws": ws, "info": {}, "permissions": {}, "last_seen": time}
 clients: Dict[str, dict] = {}
 admins: List[WebSocket] = []
 
@@ -29,10 +31,18 @@ async def client_ws(ws: WebSocket):
         msg = json.loads(data)
         if msg.get("type") == "client_connected":
             device_id = msg.get("id")
+            # same id ka purana connection close karo (race fix)
+            old = clients.get(device_id)
+            if old and old.get("ws") != ws:
+                try:
+                    await old["ws"].close(1000, "duplicate")
+                except Exception:
+                    pass
             clients[device_id] = {
                 "ws": ws,
                 "info": msg.get("info", {}),
                 "permissions": msg.get("permissions", {}),
+                "last_seen": time.time(),
             }
             await broadcast_admins({
                 "type": "client_connected",
@@ -49,13 +59,23 @@ async def client_ws(ws: WebSocket):
                 continue
 
             msg = json.loads(raw)
-            if msg.get("type") == "pong":
+            msg_type = msg.get("type")
+            if msg_type == "pong":
+                # pong aaya — admin ko alive signal bhejo
+                if device_id and device_id in clients:
+                    clients[device_id]["last_seen"] = time.time()
+                await broadcast_admins({
+                    "type": "client_alive",
+                    "clientId": device_id,
+                    "ts": time.time(),
+                })
                 continue
-            if msg.get("type") == "admin_heartbeat":
+            if msg_type == "admin_heartbeat":
                 await ws.send_text(json.dumps({"type": "heartbeat_ack"}))
                 continue
-            if msg.get("type") == "permissions" and device_id in clients:
+            if msg_type == "permissions" and device_id in clients:
                 clients[device_id]["permissions"] = msg.get("permissions", {})
+                clients[device_id]["last_seen"] = time.time()
             msg["clientId"] = device_id
             await broadcast_admins(msg)
 
@@ -65,11 +85,13 @@ async def client_ws(ws: WebSocket):
         print("client error:", e)
     finally:
         if device_id and device_id in clients:
-            del clients[device_id]
-            await broadcast_admins({
-                "type": "client_disconnected",
-                "id": device_id,
-            })
+            # sirf tab delete karo jab yahi ws hai (duplicate race fix)
+            if clients[device_id]["ws"] == ws:
+                del clients[device_id]
+                await broadcast_admins({
+                    "type": "client_disconnected",
+                    "id": device_id,
+                })
 
 
 @app.websocket("/admin-ws")
