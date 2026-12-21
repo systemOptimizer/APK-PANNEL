@@ -82,6 +82,9 @@ function connect() {
             delete clientLastSeen[d.id];
             removeClientBox(d.id);
             log(`❌ ${d.id} disconnected`);
+        } else if (d.type === 'client_alive') {
+            // pong aaya — alive signal
+            clientLastSeen[d.clientId] = Date.now();
         } else if (d.permissions && d.clientId) {
             clientLastSeen[d.clientId] = Date.now();
             updatePerms(d.clientId, d.permissions);
@@ -178,10 +181,11 @@ function cmd(targetId, command, params = {}) {
     } else log('WebSocket not connected.');
 }
 
+// Timeout — 180 sec se purane client hatao (alive signals se update hota hai)
 setInterval(() => {
     const now = Date.now();
     for (const id in clientLastSeen) {
-        if (now - clientLastSeen[id] > 90000) {
+        if (now - clientLastSeen[id] > 180000) {
             removeClientBox(id);
             delete clientLastSeen[id];
             log(`⏱️ ${id} timeout — removed`);
