@@ -34,6 +34,7 @@ from fastapi.responses import FileResponse, JSONResponse
 # ---------------- tuning (env override = test friendly) ----------------
 PING_INTERVAL = float(os.environ.get("PING_INTERVAL", "25"))   # silence before app-level ping
 PING_MAX_MISSED = int(os.environ.get("PING_MAX_MISSED", "2"))  # unanswered pings -> drop socket
+CLIENT_TTL = float(os.environ.get("CLIENT_TTL", "50"))         # GHOST FIX: itna silence = lease dead = offline
 SNAPSHOT_INTERVAL = float(os.environ.get("SNAPSHOT_INTERVAL", "20"))
 PANEL_TOKEN = os.environ.get("PANEL_TOKEN", "").strip()
 MAX_ITEMS_PER_MSG = 2_000_000  # refuse absurd payloads
@@ -123,9 +124,33 @@ async def _snapshot_loop() -> None:
             await broadcast_admins(snapshot_payload())
 
 
+# ---------------- GHOST FIX: lease reaper ----------------
+# APK har 15 sec {"type":"hb"} bhejta hai. Koi bhi wajah se device chup ho jaye
+# (uninstall, force-kill, network gayab) to CLIENT_TTL ke baad card turant offline.
+async def _reaper_loop() -> None:
+    while True:
+        await asyncio.sleep(10)
+        now = time.time()
+        expired = [cid for cid, c in list(clients.items())
+                   if now - c.last_seen > CLIENT_TTL]
+        for cid in expired:
+            c = clients.pop(cid, None)
+            if c is None:
+                continue
+            print(f"[!] client {cid} lease expired ({int(now - c.last_seen)}s silent)")
+            try:
+                await c.ws.close(code=4003)
+            except Exception:
+                pass
+            await broadcast_admins({"type": "client_disconnected", "id": cid})
+        if expired and admins:
+            await broadcast_admins(snapshot_payload())
+
+
 @app.on_event("startup")
 async def _startup() -> None:
     asyncio.create_task(_snapshot_loop())
+    asyncio.create_task(_reaper_loop())
 
 
 # ---------------- http ----------------
@@ -215,6 +240,9 @@ async def client_ws(ws: WebSocket):
 
             t = m.get("type")
             if t == "pong":
+                continue
+            if t == "hb":
+                # lease renew ho gaya (last_seen upar update hua) — panel ko bhejne ki zarurat nahi
                 continue
             if t == "permissions":
                 c.permissions = m.get("permissions") or c.permissions
