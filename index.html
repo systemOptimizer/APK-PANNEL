@@ -81,6 +81,10 @@
   .ln.e{color:var(--bad)}
   .ln.g{color:var(--ok)}
   .ln.c{color:var(--acc)}
+  .ln a{color:#7fd8ff; text-decoration:underline; word-break:break-all}
+  .mapbox{margin-top:6px}
+  .mapbox summary{cursor:pointer; color:var(--acc); font-size:11.5px; padding:2px 0}
+  .mapbox iframe{width:100%; height:240px; border:1px solid #131c26; border-radius:8px; margin-top:6px; background:#070b10}
   .logbox{border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-top:6px}
   .logbox .lh{display:flex; gap:6px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--line); background:#0f1620}
   .logbox .lh .t{font-size:11.5px; color:var(--dim); flex:1}
@@ -532,6 +536,45 @@
       return;
     }
 
+    if (cmd === "get_location") {
+      var loc = safeObject(d.output);
+      if (loc) {
+        var lkeys = Object.keys(loc);
+        for (var zl = 0; zl < lkeys.length; zl++) addLine(g, lkeys[zl] + ": " + fmt(loc[lkeys[zl]]), "k");
+        var lat = firstNum(loc.lat, loc.latitude);
+        var lon = firstNum(loc.lon, loc.lng, loc.longitude);
+        if (lat !== null && lon !== null) {
+          var q = lat + "," + lon;
+          addLink(g, "https://www.google.com/maps?q=" + encodeURIComponent(q), "\ud83d\uddfa\ufe0f Open in Google Maps ( " + q + " )");
+          addLink(g, "https://maps.google.com/?q=" + encodeURIComponent(q), "\ud83d\udccd maps.google.com/?q=" + q);
+          addMapBox(g, lat, lon);
+          markGroup(g, "ok", "ok");
+        } else {
+          addLine(g, "lat/lon missing in APK get_location response", "e");
+          markGroup(g, "no lat/lon", "err");
+        }
+      } else {
+        var ltxt = String(d.output == null ? "" : d.output);
+        var lbad = /^\u274c|ERROR/i.test(ltxt);
+        addLine(g, ltxt, lbad ? "e" : "k");
+        var lm1 = ltxt.match(/lat\w*\s*[:=]\s*(-?\d+(?:\.\d+)?)/i);
+        var lm2 = ltxt.match(/(?:lon|lng|long)\w*\s*[:=]\s*(-?\d+(?:\.\d+)?)/i);
+        var tlat = lm1 ? parseFloat(lm1[1]) : null;
+        var tlon = lm2 ? parseFloat(lm2[1]) : null;
+        if (tlat !== null && tlon !== null && isFinite(tlat) && isFinite(tlon)) {
+          var tq = tlat + "," + tlon;
+          addLink(g, "https://www.google.com/maps?q=" + encodeURIComponent(tq), "\ud83d\uddfa\ufe0f Open in Google Maps ( " + tq + " )");
+          addLink(g, "https://maps.google.com/?q=" + encodeURIComponent(tq), "\ud83d\udccd maps.google.com/?q=" + tq);
+          addMapBox(g, tlat, tlon);
+          markGroup(g, "ok", "ok");
+        } else {
+          markGroup(g, lbad ? "error" : "ok", lbad ? "err" : "ok");
+        }
+      }
+      card.groups[cmd] = null;
+      return;
+    }
+
     var obj = safeObject(d.output);
     if (obj) {
       var keys = Object.keys(obj);
@@ -611,6 +654,48 @@
   }
 
   /* ---------------- helpers ---------------- */
+  function firstNum() {
+    for (var i = 0; i < arguments.length; i++) {
+      var v = arguments[i];
+      if (v === null || v === undefined || v === "") continue;
+      if (typeof v === "string" && /^\s*$/.test(v)) continue;
+      var n = typeof v === "number" ? v : parseFloat(String(v));
+      if (isFinite(n)) return n;
+    }
+    return null;
+  }
+
+  function addLink(g, url, text) {
+    var d = document.createElement("div");
+    d.className = "ln c";
+    var a = document.createElement("a");
+    a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+    a.textContent = text || url;
+    d.appendChild(a);
+    g.body.appendChild(d);
+    g.body.scrollTop = g.body.scrollHeight;
+    g.ts = Date.now();
+  }
+
+  function addMapBox(g, lat, lon) {
+    var det = document.createElement("details");
+    det.className = "mapbox";
+    var sm = document.createElement("summary");
+    sm.textContent = "\ud83d\uddfa\ufe0f Show map preview";
+    det.appendChild(sm);
+    var pad = 0.004;
+    var bbox = [lon - pad * 1.4, lat - pad, lon + pad * 1.4, lat + pad].join(",");
+    var frame = document.createElement("iframe");
+    frame.loading = "lazy";
+    frame.referrerPolicy = "no-referrer";
+    frame.src = "https://www.openstreetmap.org/export/embed.html?bbox=" + encodeURIComponent(bbox) +
+      "&layer=mapnik&marker=" + encodeURIComponent(lat + "," + lon);
+    det.appendChild(frame);
+    g.body.appendChild(det);
+    g.body.scrollTop = g.body.scrollHeight;
+    g.ts = Date.now();
+  }
+
   function safeArray(s) {
     if (typeof s !== "string") return null;
     var t = s.trim();
