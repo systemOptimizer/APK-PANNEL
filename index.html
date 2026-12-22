@@ -170,8 +170,9 @@
 
   /* ============================================================
      Shizuku shell command list — APK ka `run_shell` command.
-     Button dabane se command input me bhar jaati hai (auto-run nahi,
-     galti se reboot/clear na ho jaye — Run alag se dabao).
+     Button dabane se command TURANT run hoti hai (ek hi click).
+     Neeche wale input box me apni command type karke Run dabao.
+     Sirf phone reboot karne wale button pe ek confirm hai.
      ============================================================ */
   var SHELL_PRESETS = [
     { label: "🔋 Battery",        cmd: "dumpsys battery" },
@@ -191,7 +192,7 @@
     { label: "🔉 Volume down",     cmd: "cmd media_session volume --stream 3 --adj lower" },
     { label: "✈️ Airplane toggle", cmd: "cmd connectivity airplane-mode enable" },
     { label: "📊 Top CPU",         cmd: "top -b -n 1 | head -15" },
-    { label: "🔄 Reboot",          cmd: "svc power reboot" }
+    { label: "🔄 Reboot",          cmd: "svc power reboot", confirm: true }
   ];
 
   var HB_MS = 25000;        // admin heartbeat
@@ -497,14 +498,23 @@
     var shellIn = document.createElement("input");
     shellIn.type = "text";
     shellIn.placeholder = "e.g. dumpsys battery | pm list packages -3";
+
+    // ek hi function — button bhi isse chalta hai, Run bhi
+    function runShell(v) {
+      var c = (v || "").trim();
+      if (!c) return;
+      fire(card, "run_shell", { targetId: id, command: "run_shell", cmd: c });
+    }
+
     for (var qi = 0; qi < SHELL_PRESETS.length; qi++) {
       (function (preset) {
         var qb = document.createElement("button");
         qb.textContent = preset.label;
-        qb.title = preset.cmd;
+        qb.title = preset.cmd + "  (click = turant run)";
         qb.onclick = function () {
           shellIn.value = preset.cmd;
-          shellIn.focus();
+          if (preset.confirm && !window.confirm("Run: " + preset.cmd + " ?")) return;
+          runShell(preset.cmd);   // seedha run — dobara Run shell dabane ki zarurat nahi
         };
         qlist.appendChild(qb);
       })(SHELL_PRESETS[qi]);
@@ -518,7 +528,7 @@
       if (!v) return;
       if (/^(svc power reboot|reboot|svc power shutdown|pm uninstall|am force-stop)/i.test(v)
           && !window.confirm("Run: " + v + " ?")) return;
-      fire(card, "run_shell", { targetId: id, command: "run_shell", cmd: v });
+      runShell(v);
       shellIn.value = "";
     };
     shellIn.addEventListener("keydown", function (e) { if (e.key === "Enter") shellBtn.click(); });
